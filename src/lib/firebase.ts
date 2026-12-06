@@ -1,0 +1,414 @@
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  onAuthStateChanged,
+  type User,
+} from 'firebase/auth';
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  getDocFromServer,
+  setDoc,
+  updateDoc,
+  collection,
+  query,
+  where,
+  limit,
+  getDocs,
+  onSnapshot,
+  serverTimestamp,
+  Timestamp,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  computeIdentityKey,
+  createEmptyLearnerProgress,
+  type LearnerIdentity,
+  type LearnerProgressData,
+  type LearningHistoryEvent,
+  type SavedTutorMessage,
+} from './identity';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export function formatFirebaseAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  if (code === 'auth/popup-blocked') {
+    return 'Google Sign-In popup was blocked by your browser. Allow popups for this site or sign in with your Name & Email below.';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Google Sign-In window was closed before completing. You can try again or enter your Name & Email below.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This preview domain is not authorized for Google Sign-In popups yet. Use your Learner Name & Email below for instant isolated history.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while reaching Google Authentication. Check your connection and try again.';
+  }
+  return error instanceof Error ? error.message : 'Google Sign-In could not be completed.';
+}
+
+// Startup connectivity verification
+export async function testFirestoreConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+export async function signInWithGooglePopup(): Promise<User> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const result = await signInWithPopup(auth, provider);
+  return result.user;
+}
+
+export async function signOutGoogle(): Promise<void> {
+  if (auth.currentUser) {
+    await firebaseSignOut(auth);
+  }
+}
+
+export { onAuthStateChanged };
+
+function sanitizeId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  return cleaned.length > 0 ? cleaned : `id_${Date.now()}`;
+}
+
+function buildProfilePayload(uid: string, progress: LearnerProgressData, includeCreatedAt: boolean) {
+  const base = {
+    uid,
+    displayName: progress.displayName.slice(0, 80),
+    email: progress.email.slice(0, 160),
+    identityKey: progress.identityKey.slice(0, 260),
+    xp: Math.max(0, Math.min(1000000, Math.round(progress.xp))),
+    streakDays: Math.max(0, Math.min(3650, Math.round(progress.streakDays))),
+    lastStudyDate: progress.lastStudyDate.slice(0, 20),
+    totalStudySeconds: Math.max(0, Math.min(100000000, Math.round(progress.totalStudySeconds))),
+    completedLessons: progress.completedLessons.slice(0, 40).map((s) => s.slice(0, 120)),
+    earnedBadges: progress.earnedBadges.slice(0, 20).map((s) => s.slice(0, 120)),
+    topicMastery: progress.topicMastery,
+    flashcardsReviewed: progress.flashcardsReviewed.slice(0, 30).map((s) => s.slice(0, 120)),
+    simulationsRun: Math.max(0, Math.min(100000, Math.round(progress.simulationsRun))),
+    quizzesCompleted: Math.max(0, Math.min(100000, Math.round(progress.quizzesCompleted))),
+    updatedAt: serverTimestamp(),
+  };
+  return includeCreatedAt ? { ...base, createdAt: serverTimestamp() } : base;
+}
+
+const initializedCloudUids = new Set<string>();
+
+export async function syncLoadCloudLearnerData(
+  uid: string,
+  identity: LearnerIdentity
+): Promise<LearnerProgressData | null> {
+  const userPath = `users/${uid}`;
+  const expectedKey = computeIdentityKey(identity.displayName, identity.email);
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) {
+      const fresh = createEmptyLearnerProgress(identity.displayName, identity.email);
+      await setDoc(doc(db, 'users', uid), buildProfilePayload(uid, fresh, true));
+      initializedCloudUids.add(uid);
+      return fresh;
+    }
+
+    initializedCloudUids.add(uid);
+    const data = snap.data();
+
+    // Enforce exact (name + email) privacy match even on cloud profile
+    if (data.identityKey !== expectedKey) {
+      const fresh = createEmptyLearnerProgress(identity.displayName, identity.email);
+      await updateDoc(doc(db, 'users', uid), {
+        displayName: fresh.displayName.slice(0, 80),
+        email: fresh.email.slice(0, 160),
+        identityKey: expectedKey.slice(0, 260),
+        xp: 0,
+        streakDays: 1,
+        lastStudyDate: fresh.lastStudyDate.slice(0, 20),
+        totalStudySeconds: 0,
+        completedLessons: [],
+        earnedBadges: [],
+        topicMastery: fresh.topicMastery,
+        flashcardsReviewed: [],
+        simulationsRun: 0,
+        quizzesCompleted: 0,
+        updatedAt: serverTimestamp(),
+      });
+      return fresh;
+    }
+
+    // Query strictly with where('uid', '==', uid) + limit (zero composite index required; sorted in JS)
+    const historyQuery = query(
+      collection(db, `users/${uid}/history`),
+      where('uid', '==', uid),
+      limit(35)
+    );
+    const tutorQuery = query(
+      collection(db, `users/${uid}/tutorMessages`),
+      where('uid', '==', uid),
+      limit(45)
+    );
+
+    let history: LearningHistoryEvent[] = [];
+    let tutorMessages: SavedTutorMessage[] = [];
+
+    try {
+      const hSnap = await getDocs(historyQuery);
+      history = hSnap.docs
+        .map((d) => {
+          const hd = d.data();
+          const ts =
+            hd.createdAt instanceof Timestamp
+              ? hd.createdAt.toDate().toISOString()
+              : new Date().toISOString();
+          return {
+            id: d.id,
+            type: hd.type || 'simulation',
+            topic: String(hd.topic || 'Binary Search'),
+            title: String(hd.title || 'Learning Activity'),
+            detail: String(hd.detail || ''),
+            xpEarned: Number(hd.xpEarned || 0),
+            createdAt: ts,
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    } catch (e) {
+      console.warn('History subcollection read skipped:', e);
+    }
+
+    try {
+      const tSnap = await getDocs(tutorQuery);
+      tutorMessages = tSnap.docs
+        .map((d) => {
+          const td = d.data();
+          const ts =
+            td.createdAt instanceof Timestamp
+              ? td.createdAt.toDate().toISOString()
+              : new Date().toISOString();
+          return {
+            id: d.id,
+            mode: (td.mode === 'guided' ? 'guided' : 'holistic') as 'guided' | 'holistic',
+            role: (td.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+            topic: String(td.topic || 'Algorithms'),
+            content: String(td.content || ''),
+            followUps: Array.isArray(td.followUps) ? td.followUps.map(String) : undefined,
+            createdAt: ts,
+          };
+        })
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    } catch (e) {
+      console.warn('Tutor subcollection read skipped:', e);
+    }
+
+    return {
+      identityKey: expectedKey,
+      displayName: String(data.displayName || identity.displayName),
+      email: String(data.email || identity.email),
+      xp: Number(data.xp || 0),
+      streakDays: Number(data.streakDays || 1),
+      lastStudyDate: String(data.lastStudyDate || new Date().toISOString().slice(0, 10)),
+      totalStudySeconds: Number(data.totalStudySeconds || 0),
+      completedLessons: Array.isArray(data.completedLessons) ? data.completedLessons.map(String) : [],
+      earnedBadges: Array.isArray(data.earnedBadges) ? data.earnedBadges.map(String) : [],
+      topicMastery: {
+        'binary-search': Number(data.topicMastery?.['binary-search'] || 0),
+        'linear-search': Number(data.topicMastery?.['linear-search'] || 0),
+        complexity: Number(data.topicMastery?.complexity || 0),
+        'divide-conquer': Number(data.topicMastery?.['divide-conquer'] || 0),
+        'trees-graphs': Number(data.topicMastery?.['trees-graphs'] || 0),
+      },
+      flashcardsReviewed: Array.isArray(data.flashcardsReviewed)
+        ? data.flashcardsReviewed.map(String)
+        : [],
+      simulationsRun: Number(data.simulationsRun || 0),
+      quizzesCompleted: Number(data.quizzesCompleted || 0),
+      history,
+      tutorMessages,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+}
+
+export async function syncSaveCloudProfile(
+  uid: string,
+  progress: LearnerProgressData
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+  const userPath = `users/${uid}`;
+  const docRef = doc(db, 'users', uid);
+  try {
+    if (!initializedCloudUids.has(uid)) {
+      const existing = await getDoc(docRef);
+      if (!existing.exists()) {
+        await setDoc(docRef, buildProfilePayload(uid, progress, true));
+        initializedCloudUids.add(uid);
+        return;
+      }
+      initializedCloudUids.add(uid);
+    }
+
+    const { uid: _omitUid, ...updateFields } = buildProfilePayload(uid, progress, false);
+    await updateDoc(docRef, updateFields);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+}
+
+export async function syncAddCloudHistoryEvent(
+  uid: string,
+  event: LearningHistoryEvent
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+  const eventId = sanitizeId(event.id);
+  const path = `users/${uid}/history/${eventId}`;
+  try {
+    await setDoc(doc(db, `users/${uid}/history`, eventId), {
+      uid,
+      type: event.type,
+      topic: event.topic.slice(0, 80),
+      title: event.title.slice(0, 160),
+      detail: event.detail.slice(0, 400),
+      xpEarned: Math.max(0, Math.min(10000, Math.round(event.xpEarned))),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function syncAddCloudTutorMessage(
+  uid: string,
+  msg: SavedTutorMessage
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+  const msgId = sanitizeId(msg.id);
+  const path = `users/${uid}/tutorMessages/${msgId}`;
+  try {
+    await setDoc(doc(db, `users/${uid}/tutorMessages`, msgId), {
+      uid,
+      mode: msg.mode,
+      role: msg.role,
+      topic: (msg.topic || 'Algorithms').slice(0, 80),
+      content: msg.content.slice(0, 4000),
+      followUps: (msg.followUps || []).slice(0, 6).map((q) => q.slice(0, 120)),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+/**
+ * Real-time Firestore profile subscription strictly locked to the signed-in owner's UID
+ * and verified (name + email) identityKey. Ignores local pending writes to prevent echo loops.
+ */
+export function subscribeCloudLearnerProfile(
+  uid: string,
+  identity: LearnerIdentity,
+  onProfileUpdate: (remote: Partial<LearnerProgressData>) => void
+): () => void {
+  const expectedKey = computeIdentityKey(identity.displayName, identity.email);
+  const docRef = doc(db, 'users', uid);
+
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+      const data = snap.data();
+      if (data.identityKey !== expectedKey) return;
+
+      onProfileUpdate({
+        xp: Number(data.xp || 0),
+        streakDays: Number(data.streakDays || 1),
+        lastStudyDate: String(data.lastStudyDate || new Date().toISOString().slice(0, 10)),
+        totalStudySeconds: Number(data.totalStudySeconds || 0),
+        completedLessons: Array.isArray(data.completedLessons)
+          ? data.completedLessons.map(String)
+          : [],
+        earnedBadges: Array.isArray(data.earnedBadges) ? data.earnedBadges.map(String) : [],
+        topicMastery: {
+          'binary-search': Number(data.topicMastery?.['binary-search'] || 0),
+          'linear-search': Number(data.topicMastery?.['linear-search'] || 0),
+          complexity: Number(data.topicMastery?.complexity || 0),
+          'divide-conquer': Number(data.topicMastery?.['divide-conquer'] || 0),
+          'trees-graphs': Number(data.topicMastery?.['trees-graphs'] || 0),
+        },
+        flashcardsReviewed: Array.isArray(data.flashcardsReviewed)
+          ? data.flashcardsReviewed.map(String)
+          : [],
+        simulationsRun: Number(data.simulationsRun || 0),
+        quizzesCompleted: Number(data.quizzesCompleted || 0),
+      });
+    },
+    (err) => {
+      console.warn('Real-time cloud listener paused:', err);
+    }
+  );
+}
