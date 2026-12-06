@@ -14,6 +14,7 @@ import {
   getDocFromServer,
   setDoc,
   updateDoc,
+  deleteDoc,
   collection,
   query,
   where,
@@ -411,4 +412,48 @@ export function subscribeCloudLearnerProfile(
       console.warn('Real-time cloud listener paused:', err);
     }
   );
+}
+
+/**
+ * Deletes the authenticated owner's Firestore history and tutor message docs
+ * and resets their cloud profile counters back to a fresh 0-XP state.
+ */
+export async function syncResetCloudLearnerData(
+  uid: string,
+  identity: LearnerIdentity
+): Promise<LearnerProgressData> {
+  const freshBase = createEmptyLearnerProgress(identity.displayName, identity.email);
+  const fresh: LearnerProgressData = identity.photoURL
+    ? { ...freshBase, photoURL: identity.photoURL }
+    : freshBase;
+
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    return fresh;
+  }
+
+  try {
+    const historySnap = await getDocs(
+      query(collection(db, `users/${uid}/history`), where('uid', '==', uid), limit(100))
+    );
+    await Promise.all(historySnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+  } catch {
+    // Ignore if history subcollection is empty or not initialized
+  }
+
+  try {
+    const tutorSnap = await getDocs(
+      query(collection(db, `users/${uid}/tutorMessages`), where('uid', '==', uid), limit(100))
+    );
+    await Promise.all(tutorSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+  } catch {
+    // Ignore if tutorMessages subcollection is empty
+  }
+
+  try {
+    await syncSaveCloudProfile(uid, fresh);
+  } catch {
+    // Fallback safely to fresh local state if offline
+  }
+
+  return fresh;
 }

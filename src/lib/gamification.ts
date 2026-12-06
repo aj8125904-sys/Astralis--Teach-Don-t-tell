@@ -40,7 +40,7 @@ export const BADGE_CATALOG: readonly BadgeDefinition[] = [
   },
   {
     id: 'concept-watcher',
-    name: 'Bilingual Concept Scholar',
+    name: 'Concept Video Scholar',
     criteriaText: 'Watch all 4 unique video clips completely and pass each 1-question concept check',
     target: 4,
     unitLabel: 'full videos',

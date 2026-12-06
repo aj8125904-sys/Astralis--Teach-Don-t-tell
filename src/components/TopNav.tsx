@@ -30,7 +30,7 @@ export function TopNav({ identity, activeTab, onSelectTab, onSignOut }: TopNavPr
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-[#071535]/95 border-b border-[#2B4C8A]">
+    <header className="sticky top-0 z-50 bg-[#071535] border-b border-[#2B4C8A] shadow-[0_6px_22px_rgba(3,9,26,0.65)]">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button

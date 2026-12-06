@@ -413,9 +413,11 @@ export interface BilingualCaptionCue {
 export interface ConceptVideoClip {
   id: string;
   youtubeId: string;
+  youtubeIdHi: string;
   title: string;
   titleHi: string;
   creator: string;
+  creatorHi: string;
   duration: string;
   durationSec: number;
   level: 'Quick Intuition' | 'Step-by-Step Trace' | 'Deep Foundation' | 'Strategy & Big-O';
@@ -433,9 +435,11 @@ export const CONCEPT_VIDEO_CLIPS: readonly ConceptVideoClip[] = [
   {
     id: 'video:MFhxShGxHWc',
     youtubeId: 'MFhxShGxHWc',
+    youtubeIdHi: 'TbbSJrY5GqQ',
     title: 'Binary Search Algorithm in 100 Seconds',
     titleHi: '100 सेकंड में Binary Search एल्गोरिथ्म',
     creator: 'Fireship',
+    creatorHi: 'Apna College (Hindi)',
     duration: '2:15',
     durationSec: 135,
     level: 'Quick Intuition',
@@ -496,9 +500,11 @@ export const CONCEPT_VIDEO_CLIPS: readonly ConceptVideoClip[] = [
   {
     id: 'video:fDKIpRe8GW4',
     youtubeId: 'fDKIpRe8GW4',
+    youtubeIdHi: '9HlbVEVt_Y0',
     title: 'Binary Search Visualized in 4 Minutes',
     titleHi: '4 मिनट में Binary Search का विज़ुअल ट्रेस',
     creator: 'Michael Sambol',
+    creatorHi: 'Gate Smashers (Hindi)',
     duration: '4:02',
     durationSec: 242,
     level: 'Step-by-Step Trace',
@@ -559,9 +565,11 @@ export const CONCEPT_VIDEO_CLIPS: readonly ConceptVideoClip[] = [
   {
     id: 'video:T98PIp4omUA',
     youtubeId: 'T98PIp4omUA',
+    youtubeIdHi: 'YJeoQBevNVo',
     title: 'Binary Search — CS50 Concept Short',
     titleHi: 'Binary Search — Harvard CS50 कॉन्सेप्ट शॉर्ट',
     creator: 'Harvard CS50',
+    creatorHi: 'CodeHelp - by Babbar (Hindi)',
     duration: '6:10',
     durationSec: 370,
     level: 'Deep Foundation',
@@ -622,9 +630,11 @@ export const CONCEPT_VIDEO_CLIPS: readonly ConceptVideoClip[] = [
   {
     id: 'video:KXJSjte_OAI',
     youtubeId: 'KXJSjte_OAI',
+    youtubeIdHi: 'ZHCP9vFOJiU',
     title: 'Linear vs Binary Search & Big-O Scaling',
     titleHi: 'Linear बनाम Binary Search और Big-O स्केलिंग',
-    creator: 'CS Dojo',
+    creator: 'Tom Scott',
+    creatorHi: 'CodeWithHarry (Hindi)',
     duration: '5:40',
     durationSec: 340,
     level: 'Strategy & Big-O',

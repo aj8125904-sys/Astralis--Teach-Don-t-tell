@@ -1,4 +1,4 @@
-# Security Specification — Yugaantar Teach Firestore Rules
+# Security Specification — Astralis Firestore Rules
 
 ## 1. Data Invariants
 1. **Strict Owner Isolation (PII Protection)**: `/users/{userId}` stores `email` and `displayName`. Only the verified authenticated owner (`request.auth.uid == userId && request.auth.token.email_verified == true`) can read or write their profile. Zero blanket `isSignedIn()` reads or collection-level list queries are permitted on `/users`.

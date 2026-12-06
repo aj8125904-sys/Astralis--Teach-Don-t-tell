@@ -2,7 +2,11 @@ import type { ConceptVideoClip } from '../data/curriculum';
 import {
   BADGE_CATALOG,
   computeUpdatedStreak,
+  countReviewedFlashcards,
+  countVerifiedTutorExchanges,
+  countWatchedVideos,
   evaluateEarnedBadges,
+  getBadgeProgress,
 } from './gamification';
 import type {
   LearnerProgressData,
@@ -671,16 +675,109 @@ const ONE_TIME_HISTORY_PREFIXES = [
   'watched full video:',
   'mastered 3d flashcard',
   'reviewed concept checkpoint',
+  'completed 3d scenario',
   'passed quiz:',
+  'ai tutor insight',
   'unlocked badge:',
 ] as const;
+
+export interface ReconciledXpBreakdown {
+  uniqueSims: number;
+  uniqueVideos: number;
+  uniqueCards: number;
+  uniqueQuizzes: number;
+  uniqueTutor: number;
+  unlockedBadgeIds: string[];
+  simXp: number;
+  videoXp: number;
+  cardXp: number;
+  quizXp: number;
+  tutorXp: number;
+  badgeXp: number;
+  totalVerifiedXp: number;
+}
+
+/**
+ * Single deterministic source of truth for Verified XP & unique activity counts.
+ * Guarantees Dashboard XP, Analytics XP, and Activity Breakdown ALWAYS match
+ * strictly unique completed items — repeated runs/rewatches/retries contribute 0.
+ */
+export function computeReconciledXpBreakdown(
+  progress: LearnerProgressData
+): ReconciledXpBreakdown {
+  const simKeyCount = Math.min(
+    REWARD_CAPS.MAX_SIMULATIONS,
+    countCompletedByPrefix(progress.completedLessons, 'sim:')
+  );
+  const quizKeyCount = Math.min(
+    REWARD_CAPS.MAX_QUIZZES,
+    countCompletedByPrefix(progress.completedLessons, 'quiz:')
+  );
+  const uniqueSims = simKeyCount > 0 ? simKeyCount : Math.min(REWARD_CAPS.MAX_SIMULATIONS, Math.max(0, progress.simulationsRun || 0));
+  const uniqueVideos = countWatchedVideos(progress);
+  const uniqueCards = countReviewedFlashcards(progress);
+  const uniqueQuizzes = quizKeyCount > 0 ? quizKeyCount : Math.min(REWARD_CAPS.MAX_QUIZZES, Math.max(0, progress.quizzesCompleted || 0));
+  const uniqueTutor = Math.min(REWARD_CAPS.MAX_TUTOR_PROMPTS, countVerifiedTutorExchanges(progress));
+
+  // Derive unique passed quiz XP from deduplicated positive quiz history entries (capped to uniqueQuizzes)
+  const seenPassedQuizTitles = new Set<string>();
+  const uniquePassedQuizXp: number[] = [];
+  for (const evt of progress.history || []) {
+    if (evt.type !== 'quiz' || evt.xpEarned <= 0) continue;
+    const key = (evt.title || '').trim().toLowerCase();
+    if (seenPassedQuizTitles.has(key)) continue;
+    seenPassedQuizTitles.add(key);
+    uniquePassedQuizXp.push(
+      Math.min(REWARD_XP.QUIZ_PASS_BASE + 4 * REWARD_XP.QUIZ_PASS_PER_CORRECT, Math.max(0, Math.round(evt.xpEarned)))
+    );
+    if (uniquePassedQuizXp.length >= uniqueQuizzes) break;
+  }
+
+  const quizXp =
+    uniqueQuizzes === 0
+      ? 0
+      : uniquePassedQuizXp.length === uniqueQuizzes
+        ? uniquePassedQuizXp.reduce((s, v) => s + v, 0)
+        : uniquePassedQuizXp.reduce((s, v) => s + v, 0) +
+          (uniqueQuizzes - uniquePassedQuizXp.length) *
+            (REWARD_XP.QUIZ_PASS_BASE + 3 * REWARD_XP.QUIZ_PASS_PER_CORRECT);
+
+  const unlockedBadgeIds = BADGE_CATALOG.filter((b) => getBadgeProgress(b, progress).unlocked).map(
+    (b) => b.id
+  );
+  const badgeXp = BADGE_CATALOG.filter((b) => unlockedBadgeIds.includes(b.id)).reduce(
+    (sum, b) => sum + b.xpBonus,
+    0
+  );
+
+  const simXp = uniqueSims * REWARD_XP.SIMULATION_COMPLETE;
+  const videoXp = uniqueVideos * REWARD_XP.VIDEO_COMPLETE;
+  const cardXp = uniqueCards * REWARD_XP.FLASHCARD_REVIEW;
+  const tutorXp = uniqueTutor * REWARD_XP.TUTOR_INSIGHT;
+
+  return {
+    uniqueSims,
+    uniqueVideos,
+    uniqueCards,
+    uniqueQuizzes,
+    uniqueTutor,
+    unlockedBadgeIds,
+    simXp,
+    videoXp,
+    cardXp,
+    quizXp,
+    tutorXp,
+    badgeXp,
+    totalVerifiedXp: simXp + videoXp + cardXp + quizXp + tutorXp + badgeXp,
+  };
+}
 
 /**
  * Sanitizes restored local/cloud learner vaults:
  * - Deduplicates `completedLessons`, `flashcardsReviewed`, and `earnedBadges`
- * - Removes legacy duplicate positive-XP history entries for one-time items
- *   (e.g., pre-fix repeated "Watched In-App Video" entries)
- * - Re-evaluates badges from strictly deduplicated counters
+ * - Removes duplicate positive-XP history entries for any one-time milestone
+ * - Reconciles `simulationsRun`, `quizzesCompleted`, `earnedBadges`, and `xp`
+ *   strictly from unique verified completions so repeated activities never sync or inflate XP.
  */
 export function sanitizeLearnerProgress(progress: LearnerProgressData): LearnerProgressData {
   const uniqueCompleted = Array.from(
@@ -701,9 +798,11 @@ export function sanitizeLearnerProgress(progress: LearnerProgressData): LearnerP
       ONE_TIME_HISTORY_PREFIXES.some((prefix) => normalizedTitle.startsWith(prefix));
 
     if (isOneTimeReward) {
-      // Normalize legacy "Watched In-App Video: X" and new "Watched Full Video: X" to the same key
       const canonicalTitle = normalizedTitle.replace(/^watched in-app video:/, 'watched full video:');
-      const dedupeKey = `${evt.type}::${canonicalTitle}`;
+      const dedupeDetail = normalizedTitle.startsWith('ai tutor insight')
+        ? `::${(evt.detail || '').trim().toLowerCase()}`
+        : '';
+      const dedupeKey = `${evt.type}::${canonicalTitle}${dedupeDetail}`;
       if (seenOneTimeKeys.has(dedupeKey)) {
         continue;
       }
@@ -713,6 +812,9 @@ export function sanitizeLearnerProgress(progress: LearnerProgressData): LearnerP
     cleanHistory.push(evt);
   }
 
+  const simKeysCount = Math.min(REWARD_CAPS.MAX_SIMULATIONS, countCompletedByPrefix(uniqueCompleted, 'sim:'));
+  const quizKeysCount = Math.min(REWARD_CAPS.MAX_QUIZZES, countCompletedByPrefix(uniqueCompleted, 'quiz:'));
+
   const sanitizedBase: LearnerProgressData = {
     ...progress,
     xp: Math.max(0, Math.floor(progress.xp || 0)),
@@ -720,12 +822,22 @@ export function sanitizeLearnerProgress(progress: LearnerProgressData): LearnerP
     totalStudySeconds: Math.max(0, Math.floor(progress.totalStudySeconds || 0)),
     completedLessons: uniqueCompleted,
     flashcardsReviewed: uniqueFlashcards,
+    simulationsRun: simKeysCount > 0 ? simKeysCount : Math.max(0, Math.floor(progress.simulationsRun || 0)),
+    quizzesCompleted: quizKeysCount > 0 ? quizKeysCount : Math.max(0, Math.floor(progress.quizzesCompleted || 0)),
+    earnedBadges: [],
     history: cleanHistory.slice(0, 40),
   };
 
-  return {
+  const verifiedBadges = evaluateEarnedBadges(sanitizedBase);
+  const withBadges: LearnerProgressData = {
     ...sanitizedBase,
-    earnedBadges: evaluateEarnedBadges(sanitizedBase),
+    earnedBadges: verifiedBadges,
+  };
+  const breakdown = computeReconciledXpBreakdown(withBadges);
+
+  return {
+    ...withBadges,
+    xp: breakdown.totalVerifiedXp,
   };
 }
 

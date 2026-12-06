@@ -34,7 +34,7 @@ export function HeroSection({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 p-5 sm:p-8 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+      <div className="relative z-10 p-5 sm:p-8 flex flex-col gap-5">
         <div className="max-w-2xl space-y-3.5">
           <div className="flex items-center gap-3">
             <LearnerAvatar identity={identity} size="md" />
@@ -72,7 +72,7 @@ export function HeroSection({
         </div>
 
         {/* Crisp Action Cluster */}
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={() => onSelectTab('simulation')}

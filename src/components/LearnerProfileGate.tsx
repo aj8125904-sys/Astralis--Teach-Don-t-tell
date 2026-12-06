@@ -11,7 +11,11 @@ import {
   Sparkles,
   UserCheck,
 } from 'lucide-react';
-import { validateAuthCredentials } from '../lib/authPolicy';
+import {
+  generateStrongPasswordSuggestion,
+  PASSWORD_SUGGESTION_EXAMPLE,
+  validateAuthCredentials,
+} from '../lib/authPolicy';
 import { PRESET_SCHOLAR_AVATARS } from '../data/companions';
 import { CitadelCore3DCanvas } from './CitadelCore3DCanvas';
 import { compressImageFileToDataUrl, LearnerAvatar } from './LearnerAvatar';
@@ -196,7 +200,7 @@ export function LearnerProfileGate({
               </h1>
               <p className="text-xs sm:text-sm md:text-base text-[#D7E2FA] leading-relaxed max-w-md">
                 Sign in securely with your valid Email &amp; Password or Google account to unlock
-                the 3D Binary Search Lab, Bilingual Video Clips, Socratic AI Mentor, and live
+                the 3D Binary Search Lab, Video Concept Clips, Socratic AI Mentor, and live
                 Student Progress Analytics.
               </p>
             </div>
@@ -217,8 +221,8 @@ export function LearnerProfileGate({
                   01. Password-Protected Vault
                 </p>
                 <p className="leading-relaxed">
-                  Set any password with your valid email. Returning logins strictly verify your
-                  password before opening your history.
+                  Protect your valid email with a strong password. Returning logins strictly verify
+                  your password before opening your history.
                 </p>
               </div>
               <div className="space-y-1">
@@ -488,12 +492,29 @@ export function LearnerProfileGate({
               </div>
 
               <div>
-                <label
-                  htmlFor="learner-password-input"
-                  className="block text-xs font-mono uppercase tracking-wider text-[#F3F1E2] mb-1"
-                >
-                  Account Password *
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="learner-password-input"
+                    className="block text-xs font-mono uppercase tracking-wider text-[#F3F1E2]"
+                  >
+                    Account Password *
+                  </label>
+                  {authMode === 'register' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPassword(generateStrongPasswordSuggestion(displayName));
+                        setShowPassword(true);
+                        if (passwordError) setPasswordError(undefined);
+                        if (serverError) setServerError(null);
+                      }}
+                      data-testid="suggest-password-btn"
+                      className="text-[11px] font-mono text-[#A8E27C] hover:text-[#D9F99D] underline underline-offset-2 cursor-pointer transition-colors"
+                    >
+                      Suggest strong password
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <input
                     id="learner-password-input"
@@ -509,7 +530,7 @@ export function LearnerProfileGate({
                     }}
                     placeholder={
                       authMode === 'register'
-                        ? 'Create any password (min 4 characters)'
+                        ? `e.g., ${PASSWORD_SUGGESTION_EXAMPLE}`
                         : 'Enter your account password'
                     }
                     className="w-full rounded-xl bg-[#071535] border border-[#2B4C8A] pl-4 pr-11 py-2.5 text-sm text-[#F3F1E2] placeholder:text-[#6B80AE] focus:outline-none focus:border-[#A8E27C]"

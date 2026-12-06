@@ -1,6 +1,6 @@
 # Security Summary
 
-We completed a full security and reliability review of **KSHITIJ TEACH — The AI Learning Companion** across the Express API server, AI Tutor guardrails, Firebase Authentication & Firestore rules, client bundle hygiene, and per-learner privacy isolation.
+We completed a full security and reliability review of **ASTRALIS — The AI Learning Companion** across the Express API server, AI Tutor guardrails, Firebase Authentication & Firestore rules, client bundle hygiene, and per-learner privacy isolation.
 
 ### High-Impact Protections Applied & Verified
 1. **Server-Side AI Key Isolation**: All Gemini API calls (`gemini-4-hydrogen` with resilient `gemini-3.5-flash-lite` fallback) execute exclusively inside `server.ts` using `process.env.GEMINI_API_KEY`. Scanning the production client bundle (`dist/assets`) confirmed zero server API keys or secrets are exposed to browsers.

@@ -3,8 +3,9 @@
  * Used identically on client forms and Express API routes.
  */
 
-export const MIN_PASSWORD_LENGTH = 4;
+export const MIN_PASSWORD_LENGTH = 6;
 export const MAX_PASSWORD_LENGTH = 128;
+export const PASSWORD_SUGGESTION_EXAMPLE = 'Astra@2026';
 
 /**
  * Strict email validation:
@@ -44,20 +45,73 @@ export function isValidEmailAddress(rawEmail: string): boolean {
   return true;
 }
 
-export function validatePasswordInput(rawPassword: string): { valid: boolean; error?: string } {
-  if (!rawPassword || rawPassword.trim().length === 0) {
-    return { valid: false, error: 'Enter a password to protect your learner account.' };
+/**
+ * Strong password format:
+ * - Length between MIN_PASSWORD_LENGTH (6) and MAX_PASSWORD_LENGTH (128)
+ * - No spaces
+ * - Contains letters (A-Z/a-z), at least one special symbol (e.g., @, #, $, !), and at least one digit (0-9)
+ */
+export function isStrongPasswordFormat(rawPassword: string): boolean {
+  if (!rawPassword || rawPassword.length < MIN_PASSWORD_LENGTH || rawPassword.length > MAX_PASSWORD_LENGTH) {
+    return false;
   }
-  if (rawPassword.length < MIN_PASSWORD_LENGTH) {
-    return {
-      valid: false,
-      error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`,
-    };
+  if (/\s/.test(rawPassword)) return false;
+  const hasLetter = /[A-Za-z]/.test(rawPassword);
+  const hasNumber = /[0-9]/.test(rawPassword);
+  const hasSymbol = /[^A-Za-z0-9\s]/.test(rawPassword);
+  return hasLetter && hasNumber && hasSymbol;
+}
+
+/**
+ * Generates a clean, memorable strong password suggestion in Letters@Numbers format (e.g. Astra@4829).
+ * Uses Web Crypto when available for unpredictable numeric suffixes.
+ */
+export function generateStrongPasswordSuggestion(seedName?: string): string {
+  const cleanedWord = (seedName || '')
+    .trim()
+    .split(/\s+/)[0]
+    ?.replace(/[^A-Za-z]/g, '')
+    .slice(0, 8);
+  const baseWord =
+    cleanedWord && cleanedWord.length >= 3
+      ? cleanedWord.charAt(0).toUpperCase() + cleanedWord.slice(1).toLowerCase()
+      : 'Astra';
+
+  let suffix = 2026;
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    suffix = 1000 + (buf[0] % 9000);
+  }
+  return `${baseWord}@${suffix}`;
+}
+
+export function validatePasswordInput(
+  rawPassword: string,
+  mode: 'register' | 'login' = 'register'
+): { valid: boolean; error?: string } {
+  if (!rawPassword || rawPassword.trim().length === 0) {
+    return { valid: false, error: 'Enter your password to continue.' };
   }
   if (rawPassword.length > MAX_PASSWORD_LENGTH) {
     return {
       valid: false,
       error: `Password must be ${MAX_PASSWORD_LENGTH} characters or fewer.`,
+    };
+  }
+  if (mode === 'login') {
+    return { valid: true };
+  }
+  if (/\s/.test(rawPassword)) {
+    return {
+      valid: false,
+      error: `Avoid spaces — try a format like ${PASSWORD_SUGGESTION_EXAMPLE}.`,
+    };
+  }
+  if (!isStrongPasswordFormat(rawPassword)) {
+    return {
+      valid: false,
+      error: `Use a stronger format like ${PASSWORD_SUGGESTION_EXAMPLE} (letters, a symbol such as @, and numbers, min ${MIN_PASSWORD_LENGTH} chars).`,
     };
   }
   return { valid: true };
@@ -93,7 +147,7 @@ export function validateAuthCredentials(params: {
     emailError = 'Please enter a valid email address (for example, name@gmail.com).';
   }
 
-  const pwdCheck = validatePasswordInput(params.password);
+  const pwdCheck = validatePasswordInput(params.password, params.mode);
   if (!pwdCheck.valid) {
     passwordError = pwdCheck.error;
   }

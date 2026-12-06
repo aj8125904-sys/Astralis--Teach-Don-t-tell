@@ -3,12 +3,8 @@ import {
   BADGE_CATALOG,
   computeOverallMastery,
   computeRankFromXp,
-  countReviewedFlashcards,
-  countVerifiedTutorExchanges,
-  countWatchedVideos,
-  getBadgeProgress,
 } from './gamification';
-import { countCompletedByPrefix, REWARD_XP } from './rewards';
+import { computeReconciledXpBreakdown } from './rewards';
 import type { WorkspaceTab } from '../components/TopNav';
 import type { LearnSubTab } from '../components/ConceptAndFlashcardsSection';
 
@@ -69,111 +65,85 @@ const TOPIC_META: {
 ];
 
 export function computeStudentAnalytics(progress: LearnerProgressData): StudentAnalyticsSummary {
-  const rank = computeRankFromXp(progress.xp);
+  const breakdown = computeReconciledXpBreakdown(progress);
+  const totalXp = breakdown.totalVerifiedXp;
+  const rank = computeRankFromXp(totalXp);
   const overallMasteryPct = computeOverallMastery(progress.topicMastery);
-
-  const uniqueSims = Math.max(
-    countCompletedByPrefix(progress.completedLessons, 'sim:'),
-    progress.simulationsRun
-  );
-  const uniqueVideos = countWatchedVideos(progress);
-  const uniqueCards = countReviewedFlashcards(progress);
-  const uniqueQuizzes = Math.max(
-    countCompletedByPrefix(progress.completedLessons, 'quiz:'),
-    progress.quizzesCompleted
-  );
-  const uniqueTutor = countVerifiedTutorExchanges(progress);
-
-  const unlockedBadges = BADGE_CATALOG.filter((b) => getBadgeProgress(b, progress).unlocked);
-  const badgeXp = unlockedBadges.reduce((sum, b) => sum + b.xpBonus, 0);
-
-  // Derive actual quiz XP from verified history events when available, or deterministic baseline
-  const quizHistoryEvents = (progress.history || []).filter((e) => e.type === 'quiz');
-  const quizXpFromHistory = quizHistoryEvents.reduce((sum, e) => sum + Math.max(0, e.xpEarned), 0);
-  const quizXp =
-    quizXpFromHistory > 0
-      ? quizXpFromHistory
-      : uniqueQuizzes * (REWARD_XP.QUIZ_PASS_BASE + 3 * REWARD_XP.QUIZ_PASS_PER_CORRECT);
-
-  const simXp = uniqueSims * REWARD_XP.SIMULATION_COMPLETE;
-  const videoXp = uniqueVideos * REWARD_XP.VIDEO_COMPLETE;
-  const cardXp = uniqueCards * REWARD_XP.FLASHCARD_REVIEW;
-  const tutorXp = uniqueTutor * REWARD_XP.TUTOR_INSIGHT;
 
   const pillars: ActivityPillarAnalytics[] = [
     {
       id: 'simulation',
-      label: '3D Citadel Lab',
+      label: '3D Binary Search Lab',
       rule: '+40 XP once per unique scenario',
-      completed: Math.min(10, uniqueSims),
+      completed: Math.min(10, breakdown.uniqueSims),
       target: 10,
-      pct: Math.min(100, Math.round((Math.min(10, uniqueSims) / 10) * 100)),
-      earnedXp: simXp,
+      pct: Math.min(100, Math.round((Math.min(10, breakdown.uniqueSims) / 10) * 100)),
+      earnedXp: breakdown.simXp,
       accentColor: '#A8E27C',
       actionTab: 'simulation',
-      actionLabel: 'Open 3D Lab',
+      actionLabel: 'Open Lab',
     },
     {
       id: 'videos',
       label: 'Video Concept Clips',
-      rule: '+25 XP once after full watch + 1-Q check',
-      completed: uniqueVideos,
+      rule: '+25 XP once (full watch + check)',
+      completed: breakdown.uniqueVideos,
       target: 4,
-      pct: Math.min(100, Math.round((uniqueVideos / 4) * 100)),
-      earnedXp: videoXp,
+      pct: Math.min(100, Math.round((breakdown.uniqueVideos / 4) * 100)),
+      earnedXp: breakdown.videoXp,
       accentColor: '#5BA4F5',
       actionTab: 'learn',
       actionLearnSubTab: 'videos',
-      actionLabel: 'Watch Videos',
+      actionLabel: 'Watch',
     },
     {
       id: 'flashcards',
-      label: '3D Active Flashcards',
-      rule: '+15 XP once per unique card flipped',
-      completed: uniqueCards,
+      label: '3D Flashcards',
+      rule: '+15 XP once per unique card',
+      completed: breakdown.uniqueCards,
       target: 8,
-      pct: Math.min(100, Math.round((uniqueCards / 8) * 100)),
-      earnedXp: cardXp,
+      pct: Math.min(100, Math.round((breakdown.uniqueCards / 8) * 100)),
+      earnedXp: breakdown.cardXp,
       accentColor: '#67E8F9',
       actionTab: 'learn',
       actionLearnSubTab: 'concept',
-      actionLabel: 'Review Cards',
+      actionLabel: 'Cards',
     },
     {
       id: 'quizzes',
       label: 'Mastery Quizzes',
-      rule: '+40–120 XP once per passed quiz (≥75%)',
-      completed: Math.min(6, uniqueQuizzes),
+      rule: '+40–120 XP once per passed quiz',
+      completed: Math.min(6, breakdown.uniqueQuizzes),
       target: 6,
-      pct: Math.min(100, Math.round((Math.min(6, uniqueQuizzes) / 6) * 100)),
-      earnedXp: quizXp,
+      pct: Math.min(100, Math.round((Math.min(6, breakdown.uniqueQuizzes) / 6) * 100)),
+      earnedXp: breakdown.quizXp,
       accentColor: '#C4B5FD',
       actionTab: 'quizzes',
-      actionLabel: 'Take Quiz',
+      actionLabel: 'Quiz',
     },
     {
       id: 'tutor',
-      label: 'AI Tutor Insights',
-      rule: '+25 XP once per unique CS question',
-      completed: Math.min(12, uniqueTutor),
+      label: 'AI Tutor Questions',
+      rule: '+25 XP once per unique question',
+      completed: Math.min(12, breakdown.uniqueTutor),
       target: 12,
-      pct: Math.min(100, Math.round((Math.min(12, uniqueTutor) / 12) * 100)),
-      earnedXp: tutorXp,
+      pct: Math.min(100, Math.round((Math.min(12, breakdown.uniqueTutor) / 12) * 100)),
+      earnedXp: breakdown.tutorXp,
       accentColor: '#FDE68A',
       actionTab: 'tutor',
-      actionLabel: 'Ask AI Tutor',
+      actionLabel: 'Tutor',
     },
     {
       id: 'badges',
       label: 'Mastery Badges',
-      rule: 'One-time bonus XP per unlocked badge',
-      completed: unlockedBadges.length,
+      rule: 'One-time bonus per unlocked badge',
+      completed: breakdown.unlockedBadgeIds.length,
       target: BADGE_CATALOG.length,
-      pct: Math.min(100, Math.round((unlockedBadges.length / BADGE_CATALOG.length) * 100)),
-      earnedXp: badgeXp,
+      pct: Math.min(100, Math.round((breakdown.unlockedBadgeIds.length / BADGE_CATALOG.length) * 100)),
+      earnedXp: breakdown.badgeXp,
       accentColor: '#34D399',
       actionTab: 'dashboard',
-      actionLabel: 'View Badges',
+      actionLabel: 'Badges',
     },
   ];
 
@@ -202,9 +172,12 @@ export function computeStudentAnalytics(progress: LearnerProgressData): StudentA
   const allZero = topics.every((t) => t.mastery === 0);
   const focusTopic = allZero ? topics[0] : sortedByMastery[sortedByMastery.length - 1];
 
-  const quizAttemptCount = Math.max(uniqueQuizzes, quizHistoryEvents.length);
+  const quizHistoryEvents = (progress.history || []).filter((e) => e.type === 'quiz');
+  const quizAttemptCount = Math.max(breakdown.uniqueQuizzes, quizHistoryEvents.length);
   const quizPassRatePct =
-    quizAttemptCount > 0 ? Math.min(100, Math.round((uniqueQuizzes / quizAttemptCount) * 100)) : 0;
+    quizAttemptCount > 0
+      ? Math.min(100, Math.round((breakdown.uniqueQuizzes / quizAttemptCount) * 100))
+      : 0;
 
   const positiveMilestones = (progress.history || []).filter((e) => e.xpEarned > 0);
   const avgXpPerMilestone =
@@ -215,16 +188,16 @@ export function computeStudentAnalytics(progress: LearnerProgressData): StudentA
       : 0;
 
   return {
-    totalXp: progress.xp,
+    totalXp,
     rankLevel: rank.level,
     rankTitle: rank.title,
     nextRankTitle: rank.nextTitle,
-    xpToNextRank: Math.max(0, rank.nextXp - progress.xp),
+    xpToNextRank: Math.max(0, rank.nextXp - totalXp),
     overallMasteryPct,
     syllabusCompletionPct,
-    unlockedBadgesCount: unlockedBadges.length,
+    unlockedBadgesCount: breakdown.unlockedBadgeIds.length,
     totalBadgesCount: BADGE_CATALOG.length,
-    quizPassedCount: uniqueQuizzes,
+    quizPassedCount: breakdown.uniqueQuizzes,
     quizAttemptCount,
     quizPassRatePct,
     avgXpPerMilestone,

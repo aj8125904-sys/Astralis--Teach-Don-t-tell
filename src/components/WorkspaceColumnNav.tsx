@@ -10,12 +10,9 @@ import {
 } from 'lucide-react';
 import { AI_COMPANIONS } from '../data/companions';
 import type { LearnerProgressData } from '../lib/identity';
-import {
-  BADGE_CATALOG,
-  computeOverallMastery,
-  countWatchedVideos,
-  getBadgeProgress,
-} from '../lib/gamification';
+import { BADGE_CATALOG } from '../lib/gamification';
+import { computeStudentAnalytics } from '../lib/analytics';
+import { computeReconciledXpBreakdown } from '../lib/rewards';
 import type { WorkspaceTab } from './TopNav';
 
 interface WorkspaceColumnNavProps {
@@ -39,7 +36,7 @@ const COLUMN_TABS: readonly ColumnTabDef[] = [
     id: 'dashboard',
     index: '01',
     label: 'Dashboard',
-    subtitle: 'Mastery, Streaks & History',
+    subtitle: 'Profile, Badges & Activity',
     icon: LayoutDashboard,
     companionIndex: 0,
   },
@@ -47,7 +44,7 @@ const COLUMN_TABS: readonly ColumnTabDef[] = [
     id: 'analytics',
     index: '02',
     label: 'Analytics',
-    subtitle: 'XP Charts & Progress Report',
+    subtitle: 'Live XP & Progress Report',
     icon: BarChart3,
     companionIndex: 2,
   },
@@ -91,31 +88,25 @@ export function WorkspaceColumnNav({
   onSelectTab,
   onReplayIntro,
 }: WorkspaceColumnNavProps) {
-  const watchedClips = countWatchedVideos(progress);
-  const unlockedBadges = BADGE_CATALOG.filter((b) => getBadgeProgress(b, progress).unlocked).length;
+  const breakdown = computeReconciledXpBreakdown(progress);
+  const analytics = computeStudentAnalytics(progress);
   const activeDef = COLUMN_TABS.find((t) => t.id === activeTab) || COLUMN_TABS[0];
   const activeCompanion = AI_COMPANIONS[activeDef.companionIndex];
-
-  const simTarget = BADGE_CATALOG.find((b) => b.id === 'explorer-3d')?.target ?? 10;
-  const videoTarget = BADGE_CATALOG.find((b) => b.id === 'concept-watcher')?.target ?? 4;
-  const quizTarget = BADGE_CATALOG.find((b) => b.id === 'quiz-champion')?.target ?? 6;
-
-  const overallMastery = computeOverallMastery(progress.topicMastery);
 
   const getTabMeta = (id: WorkspaceTab): string => {
     switch (id) {
       case 'dashboard':
-        return `${unlockedBadges}/${BADGE_CATALOG.length}`;
+        return `${breakdown.unlockedBadgeIds.length}/${BADGE_CATALOG.length}`;
       case 'analytics':
-        return `${overallMastery}%`;
+        return `${analytics.syllabusCompletionPct}%`;
       case 'simulation':
-        return `${progress.simulationsRun}/${simTarget}`;
+        return `${Math.min(10, breakdown.uniqueSims)}/10`;
       case 'learn':
-        return `${watchedClips}/${videoTarget}`;
+        return `${breakdown.uniqueVideos}/4`;
       case 'tutor':
-        return `${progress.tutorMessages.length} msg`;
+        return `${Math.min(12, breakdown.uniqueTutor)}/12`;
       case 'quizzes':
-        return `${progress.quizzesCompleted}/${quizTarget}`;
+        return `${Math.min(6, breakdown.uniqueQuizzes)}/6`;
     }
   };
 

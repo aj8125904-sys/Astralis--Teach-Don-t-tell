@@ -263,9 +263,9 @@ async function startServer() {
       return;
     }
 
-    const pwdCheck = validatePasswordInput(rawPassword);
-    if (!pwdCheck.valid) {
-      res.status(400).json({ error: pwdCheck.error || 'Please enter a valid password.' });
+    const basicPwdCheck = validatePasswordInput(rawPassword, 'login');
+    if (!basicPwdCheck.valid) {
+      res.status(400).json({ error: basicPwdCheck.error || 'Please enter a valid password.' });
       return;
     }
 
@@ -307,6 +307,12 @@ async function startServer() {
       res.status(404).json({
         error: 'No account found for this email. Switch to Create Account to register first.',
       });
+      return;
+    }
+
+    const registerPwdCheck = validatePasswordInput(rawPassword, 'register');
+    if (!registerPwdCheck.valid) {
+      res.status(400).json({ error: registerPwdCheck.error || 'Please enter a stronger password.' });
       return;
     }
 

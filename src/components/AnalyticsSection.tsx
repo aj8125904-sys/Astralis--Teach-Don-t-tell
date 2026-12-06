@@ -3,10 +3,11 @@ import {
   ArrowRight,
   Award,
   BarChart3,
-  CheckCircle2,
   Clock,
   Download,
   Flame,
+  History,
+  Radio,
   ShieldCheck,
   Target,
   TrendingUp,
@@ -20,23 +21,30 @@ import type { LearnSubTab } from './ConceptAndFlashcardsSection';
 interface AnalyticsSectionProps {
   identity: LearnerIdentity;
   progress: LearnerProgressData;
+  cloudSynced?: boolean;
   onSelectTab: (tab: WorkspaceTab, learnSubTab?: LearnSubTab) => void;
 }
 
 export function AnalyticsSection({
   identity,
   progress,
+  cloudSynced = false,
   onSelectTab,
 }: AnalyticsSectionProps) {
   const [exportedNote, setExportedNote] = useState<string | null>(null);
   const analytics = useMemo(() => computeStudentAnalytics(progress), [progress]);
 
   const totalPillarXp = analytics.pillars.reduce((sum, p) => sum + p.earnedXp, 0);
+  const recentMilestones = useMemo(
+    () => (progress.history || []).filter((e) => e.xpEarned > 0).slice(0, 5),
+    [progress.history]
+  );
 
   const handleDownloadReport = () => {
     const report = {
       platform: 'ASTRALIS — The AI Learning Companion',
       exportedAt: new Date().toISOString(),
+      syncMode: cloudSynced ? 'Real-Time Google Cloud Sync' : 'Real-Time Private Local Vault',
       learner: {
         name: identity.displayName,
         email: identity.email,
@@ -49,7 +57,7 @@ export function AnalyticsSection({
         streakDays: progress.streakDays,
         studyDuration: formatStudyDuration(progress.totalStudySeconds),
         badgesUnlocked: `${analytics.unlockedBadgesCount}/${analytics.totalBadgesCount}`,
-        quizPassRatePct: analytics.quizPassRatePct,
+        quizzesPassed: `${analytics.quizPassedCount}/6`,
       },
       activityBreakdown: analytics.pillars.map((p) => ({
         activity: p.label,
@@ -74,12 +82,12 @@ export function AnalyticsSection({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    setExportedNote('Progress report downloaded as JSON.');
+    setExportedNote('Verified progress report downloaded.');
     window.setTimeout(() => setExportedNote(null), 3500);
   };
 
   // SVG circular gauge geometry
-  const ringRadius = 46;
+  const ringRadius = 44;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset =
     ringCircumference - (analytics.syllabusCompletionPct / 100) * ringCircumference;
@@ -87,19 +95,25 @@ export function AnalyticsSection({
   return (
     <section id="analytics" data-testid="analytics-section" className="py-4 md:py-6">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-        {/* Header Bar */}
+        {/* Clean Header Bar */}
         <div className="yuga-card-dark p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-[#A8E27C] inline-flex items-center gap-1.5">
-              <BarChart3 className="w-3.5 h-3.5" />
-              Student Progress Analytics · Real Verified Data
-            </p>
+            <div className="flex flex-wrap items-center gap-2 font-mono text-xs uppercase tracking-[0.16em]">
+              <span className="text-[#A8E27C] inline-flex items-center gap-1.5">
+                <BarChart3 className="w-3.5 h-3.5" />
+                Student Progress Analytics
+              </span>
+              <span className="text-[#5BA4F5] inline-flex items-center gap-1 text-[11px]">
+                <Radio className="w-3 h-3 text-[#A8E27C]" />
+                {cloudSynced ? 'Live Cloud Sync' : 'Live Sync'} · Unique Data Only
+              </span>
+            </div>
             <h1 className="text-3xl sm:text-4xl text-[#F3F1E2] leading-tight">
-              {identity.displayName}&rsquo;s Learning Performance
+              {identity.displayName}&rsquo;s Learning Report
             </h1>
             <p className="text-xs sm:text-sm text-[#A7B6D6]">
-              Live breakdown of one-time verified XP, topic mastery, quiz efficiency, and syllabus
-              completion across every Astralis module.
+              Every metric updates in real time strictly from unique verified completions — repeats
+              never add duplicate XP.
             </p>
           </div>
 
@@ -138,14 +152,17 @@ export function AnalyticsSection({
           </p>
         )}
 
-        {/* 4 Structured Top KPI Cards */}
+        {/* 4 Simple Top KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="yuga-card-dark p-4 sm:p-5 space-y-1">
             <p className="font-mono text-[10px] sm:text-[11px] uppercase tracking-wider text-[#A7B6D6] flex items-center gap-1.5">
               <TrendingUp className="w-3.5 h-3.5 text-[#A8E27C]" />
               Verified Total XP
             </p>
-            <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#A8E27C]">
+            <p
+              data-testid="analytics-total-xp"
+              className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#A8E27C]"
+            >
               {analytics.totalXp} XP
             </p>
             <p className="text-xs text-[#A7B6D6]">
@@ -156,33 +173,34 @@ export function AnalyticsSection({
           <div className="yuga-card-dark p-4 sm:p-5 space-y-1">
             <p className="font-mono text-[10px] sm:text-[11px] uppercase tracking-wider text-[#A7B6D6] flex items-center gap-1.5">
               <Target className="w-3.5 h-3.5 text-[#5BA4F5]" />
-              Syllabus Completion
+              Overall Progress
             </p>
-            <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#F3F1E2]">
+            <p
+              data-testid="analytics-syllabus-pct"
+              className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#F3F1E2]"
+            >
               {analytics.syllabusCompletionPct}%
             </p>
-            <p className="text-xs text-[#A7B6D6]">Across 5 core activity pillars</p>
+            <p className="text-xs text-[#A7B6D6]">Across 5 core activities</p>
           </div>
 
           <div className="yuga-card-dark p-4 sm:p-5 space-y-1">
             <p className="font-mono text-[10px] sm:text-[11px] uppercase tracking-wider text-[#A7B6D6] flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#A8E27C]" />
-              Quizzes Passed
+              <Award className="w-3.5 h-3.5 text-[#A8E27C]" />
+              Badges &amp; Quizzes
             </p>
             <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#5BA4F5]">
-              {analytics.quizPassedCount} / 6
+              {analytics.unlockedBadgesCount} / {analytics.totalBadgesCount}
             </p>
             <p className="text-xs text-[#A7B6D6]">
-              {analytics.quizAttemptCount > 0
-                ? `${analytics.quizPassRatePct}% pass rate (${analytics.quizAttemptCount} attempts)`
-                : 'Score ≥75% to pass & earn XP'}
+              {analytics.quizPassedCount}/6 quizzes passed (≥75%)
             </p>
           </div>
 
           <div className="yuga-card-dark p-4 sm:p-5 space-y-1">
             <p className="font-mono text-[10px] sm:text-[11px] uppercase tracking-wider text-[#A7B6D6] flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-[#5BA4F5]" />
-              Study Time &amp; Streak
+              Live Study Time
             </p>
             <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#F3F1E2]">
               {formatStudyDuration(progress.totalStudySeconds)}
@@ -194,49 +212,49 @@ export function AnalyticsSection({
           </div>
         </div>
 
-        {/* Main Charts Row: Left = XP Distribution + Syllabus Ring | Right = Topic Mastery + Focus Card */}
+        {/* Main 2-Column Visual Summary: Left = Verified Activity Breakdown | Right = Topic Mastery */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          {/* Left: Verified XP Distribution by Specific Activity */}
-          <div className="lg:col-span-7 yuga-card-dark p-6 space-y-5 flex flex-col justify-between">
+          {/* Left: Verified Activity Progress & XP */}
+          <div className="lg:col-span-7 yuga-card-dark p-6 flex flex-col justify-between space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#2B4C8A] pb-4">
               <div>
                 <h2 className="text-2xl sm:text-3xl text-[#F3F1E2]">
-                  Verified XP Breakdown by Activity
+                  Activity Progress &amp; Verified XP
                 </h2>
                 <p className="text-xs text-[#A7B6D6] mt-0.5">
-                  Every pillar awards XP strictly once per unique completion — zero repeat farming.
+                  Each unique item counts once — click any activity to continue.
                 </p>
               </div>
 
-              {/* Clean SVG Syllabus Gauge */}
+              {/* Clean SVG Progress Ring */}
               <div className="flex items-center gap-3 shrink-0 bg-[#071535] border border-[#2B4C8A] rounded-xl px-3.5 py-2">
-                <svg width="56" height="56" viewBox="0 0 112 112" aria-label="Syllabus completion chart">
+                <svg width="52" height="52" viewBox="0 0 108 108" aria-label="Overall syllabus progress">
                   <circle
-                    cx="56"
-                    cy="56"
+                    cx="54"
+                    cy="54"
                     r={ringRadius}
                     fill="none"
                     stroke="#1B3468"
-                    strokeWidth="12"
+                    strokeWidth="11"
                   />
                   <circle
-                    cx="56"
-                    cy="56"
+                    cx="54"
+                    cy="54"
                     r={ringRadius}
                     fill="none"
                     stroke="#A8E27C"
-                    strokeWidth="12"
+                    strokeWidth="11"
                     strokeLinecap="round"
                     strokeDasharray={ringCircumference}
                     strokeDashoffset={ringOffset}
-                    transform="rotate(-90 56 56)"
+                    transform="rotate(-90 54 54)"
                   />
                   <text
-                    x="56"
-                    y="62"
+                    x="54"
+                    y="60"
                     textAnchor="middle"
                     fill="#F3F1E2"
-                    fontSize="22"
+                    fontSize="21"
                     fontFamily="monospace"
                     fontWeight="bold"
                   >
@@ -252,13 +270,13 @@ export function AnalyticsSection({
               </div>
             </div>
 
-            {/* Proportional Stacked XP Ribbon */}
+            {/* Proportional XP Share Bar */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between font-mono text-[11px] uppercase text-[#A7B6D6]">
-                <span>XP Share Across Activities</span>
-                <span className="text-[#A8E27C] tabular-nums">{totalPillarXp} XP tracked</span>
+                <span>Verified XP Share</span>
+                <span className="text-[#A8E27C] tabular-nums">{totalPillarXp} XP exact total</span>
               </div>
-              <div className="h-3.5 rounded-md overflow-hidden bg-[#071535] border border-[#2B4C8A] flex">
+              <div className="h-3 rounded-md overflow-hidden bg-[#071535] border border-[#2B4C8A] flex">
                 {totalPillarXp === 0 ? (
                   <div className="w-full h-full bg-[#132959]" />
                 ) : (
@@ -279,10 +297,10 @@ export function AnalyticsSection({
               </div>
             </div>
 
-            {/* Per-Activity Visual Progress Bars */}
-            <div className="space-y-3.5">
+            {/* Clean Structured Activity Rows (No Duplicate Table Needed) */}
+            <div className="space-y-3">
               {analytics.pillars.map((pillar) => (
-                <div key={pillar.id} className="space-y-1">
+                <div key={pillar.id} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
@@ -290,7 +308,7 @@ export function AnalyticsSection({
                         style={{ backgroundColor: pillar.accentColor }}
                       />
                       <span className="font-semibold text-[#F3F1E2] truncate">{pillar.label}</span>
-                      <span className="font-mono text-[10px] text-[#8DA2CB] hidden sm:inline">
+                      <span className="font-mono text-[10px] text-[#8DA2CB] hidden sm:inline truncate">
                         · {pillar.rule}
                       </span>
                     </div>
@@ -298,9 +316,16 @@ export function AnalyticsSection({
                       <span className="text-[#D7E2FA]">
                         {pillar.completed}/{pillar.target}
                       </span>
-                      <span className="text-[#A8E27C] font-semibold w-16 text-right">
+                      <span className="text-[#A8E27C] font-semibold w-14 text-right">
                         +{pillar.earnedXp} XP
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectTab(pillar.actionTab, pillar.actionLearnSubTab)}
+                        className="px-2 py-0.5 rounded-md bg-[#071535] hover:bg-[#153575] border border-[#365CA3] hover:border-[#A8E27C] text-[10px] uppercase text-[#D7E2FA] hover:text-[#A8E27C] cursor-pointer transition-colors"
+                      >
+                        {pillar.actionLabel}
+                      </button>
                     </div>
                   </div>
                   <div className="h-2 bg-[#071535] border border-[#233E76]">
@@ -315,15 +340,27 @@ export function AnalyticsSection({
                 </div>
               ))}
             </div>
+
+            <div className="pt-3 border-t border-[#2B4C8A] flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#A7B6D6]">
+              <span className="inline-flex items-center gap-1.5 text-[#A8E27C]">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                100% synced · Repeated activities add 0 XP
+              </span>
+              <span className="tabular-nums text-[#F3F1E2] font-semibold">
+                Verified Total = {analytics.totalXp} XP
+              </span>
+            </div>
           </div>
 
-          {/* Right: 5-Topic Mastery Chart + Smart Focus Insight */}
+          {/* Right: 5-Topic Mastery + Next Step */}
           <div className="lg:col-span-5 yuga-card-dark p-6 flex flex-col justify-between space-y-5">
             <div className="space-y-4">
               <div className="border-b border-[#2B4C8A] pb-3 flex items-center justify-between">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl text-[#F3F1E2]">Topic Mastery Radar</h2>
-                  <p className="text-xs text-[#A7B6D6]">Average: {analytics.overallMasteryPct}%</p>
+                  <h2 className="text-2xl sm:text-3xl text-[#F3F1E2]">Topic Mastery</h2>
+                  <p className="text-xs text-[#A7B6D6]">
+                    Overall average: {analytics.overallMasteryPct}%
+                  </p>
                 </div>
                 <Award className="w-6 h-6 text-[#A8E27C]" />
               </div>
@@ -363,8 +400,7 @@ export function AnalyticsSection({
               </div>
             </div>
 
-            {/* Dynamic Strength & Focus Insights */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#2B4C8A]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-[#2B4C8A]">
               <div className="rounded-xl bg-[#071535] border border-[#A8E27C]/60 p-3.5 space-y-1">
                 <p className="font-mono text-[10px] uppercase tracking-wider text-[#A8E27C]">
                   Strongest Topic
@@ -379,7 +415,7 @@ export function AnalyticsSection({
 
               <div className="rounded-xl bg-[#071535] border border-[#5BA4F5]/70 p-3.5 space-y-1">
                 <p className="font-mono text-[10px] uppercase tracking-wider text-[#5BA4F5]">
-                  Focus Next
+                  Recommended Next
                 </p>
                 <p className="text-sm font-semibold text-[#F3F1E2]">
                   {analytics.focusTopic.label}
@@ -394,7 +430,7 @@ export function AnalyticsSection({
                   }
                   className="font-mono text-[11px] text-[#A8E27C] hover:underline inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <span>Improve now</span>
+                  <span>Start now</span>
                   <ArrowRight className="w-3 h-3" />
                 </button>
               </div>
@@ -402,63 +438,54 @@ export function AnalyticsSection({
           </div>
         </div>
 
-        {/* Simplified Structured Activity & One-Time XP Matrix */}
-        <div className="yuga-card-dark p-6 space-y-4">
+        {/* Live Verified Milestones Feed (Real-Time Sync Proof) */}
+        <div
+          data-testid="analytics-live-feed"
+          className="yuga-card-dark p-5 sm:p-6 space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B4C8A] pb-3">
             <div>
-              <h2 className="text-2xl sm:text-3xl text-[#F3F1E2]">
-                Activity Completion &amp; Simple XP Rules
+              <h2 className="text-2xl text-[#F3F1E2] flex items-center gap-2">
+                <History className="w-5 h-5 text-[#A8E27C]" />
+                Latest Verified Activity (Live Sync)
               </h2>
               <p className="text-xs text-[#A7B6D6]">
-                Each learning activity awards XP strictly once per unique item — click any row to
-                continue right where you left off.
+                Only unique XP-earning milestones appear here — repeated runs are never synced.
               </p>
             </div>
-            <span className="font-mono text-[11px] uppercase text-[#A8E27C] inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4" />
-              Anti-Farming Protected
-            </span>
+            <button
+              type="button"
+              onClick={() => onSelectTab('dashboard')}
+              className="font-mono text-xs uppercase text-[#A8E27C] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>Open Full Profile</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-[#2B4C8A] font-mono text-[10px] sm:text-[11px] uppercase tracking-wider text-[#8DA2CB]">
-                  <th className="py-2.5 pr-4">Activity</th>
-                  <th className="py-2.5 px-4">Simple One-Time XP Rule</th>
-                  <th className="py-2.5 px-4 text-right">Completed</th>
-                  <th className="py-2.5 px-4 text-right">XP Earned</th>
-                  <th className="py-2.5 pl-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1E386E]">
-                {analytics.pillars.slice(0, 5).map((p) => (
-                  <tr key={p.id} className="hover:bg-[#102657]/55 transition-colors">
-                    <td className="py-3 pr-4 font-semibold text-[#F3F1E2] whitespace-nowrap">
-                      {p.label}
-                    </td>
-                    <td className="py-3 px-4 text-[#A7B6D6]">{p.rule}</td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#D7E2FA] whitespace-nowrap">
-                      {p.completed} / {p.target} ({p.pct}%)
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[#A8E27C] font-semibold whitespace-nowrap">
-                      +{p.earnedXp} XP
-                    </td>
-                    <td className="py-3 pl-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onSelectTab(p.actionTab, p.actionLearnSubTab)}
-                        className="px-3 py-1.5 rounded-lg bg-[#071535] hover:bg-[#153575] border border-[#365CA3] hover:border-[#A8E27C] font-mono text-[11px] uppercase text-[#F3F1E2] inline-flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        <span>{p.actionLabel}</span>
-                        <ArrowRight className="w-3 h-3 text-[#A8E27C]" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {recentMilestones.length === 0 ? (
+            <p className="text-sm text-[#A7B6D6] py-4 text-center">
+              Fresh account ready! Complete a 3D Lab run, watch a video clip, flip a flashcard, or
+              pass a quiz — your live verified XP will sync here immediately.
+            </p>
+          ) : (
+            <ul className="divide-y divide-[#1E386E]">
+              {recentMilestones.map((evt) => (
+                <li
+                  key={evt.id}
+                  className="py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[#F3F1E2] font-medium truncate">{evt.title}</p>
+                    <p className="text-[11px] text-[#8DA2CB] truncate">{evt.detail}</p>
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-[#A8E27C] tabular-nums shrink-0">
+                    +{evt.xpEarned} XP
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </section>

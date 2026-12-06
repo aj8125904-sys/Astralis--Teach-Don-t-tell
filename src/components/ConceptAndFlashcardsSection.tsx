@@ -150,7 +150,7 @@ export function ConceptAndFlashcardsSection({
                 Structured Learn Hub
               </p>
               <p className="text-sm text-[#394D73] mt-0.5">
-                Switch effortlessly between bilingual video clips, 3D concept flashcards, and the
+                Switch effortlessly between video concept clips, 3D concept flashcards, and the
                 5-module CS path.
               </p>
             </div>
@@ -232,7 +232,7 @@ export function ConceptAndFlashcardsSection({
                   <p className="text-sm text-[#394D73] leading-relaxed">
                     Hover to tilt in 3D space and flip every card to master invariants, overflow
                     safety, and Binary vs Linear trade-offs. Reviewing all {FLASHCARDS.length} cards
-                    unlocks the <strong>Recall Master</strong> badge.
+                    unlocks the <strong>3D Recall Master</strong> badge.
                   </p>
 
                   {/* Deck Progress Matrix */}
@@ -303,10 +303,10 @@ export function ConceptAndFlashcardsSection({
                       }}
                       aria-pressed={flipped}
                       aria-label={`Flashcard ${cardIndex + 1} of ${FLASHCARDS.length}: ${currentCard.question}. Click or press Enter to flip. Use left and right arrow keys to navigate.`}
-                      className="relative w-full min-h-[272px] text-left cursor-pointer focus:outline-none group"
+                      className="relative w-full min-h-[340px] sm:min-h-[290px] text-left cursor-pointer focus:outline-none group"
                     >
                       <div
-                        className="astralis-card-flip-inner relative w-full min-h-[272px]"
+                        className="astralis-card-flip-inner relative w-full min-h-[340px] sm:min-h-[290px]"
                         style={{
                           transform: `rotateX(${cardTilt.rx}deg) rotateY(${
                             (flipped ? 180 : 0) + cardTilt.ry
@@ -332,7 +332,7 @@ export function ConceptAndFlashcardsSection({
                           </div>
 
                           <div className="my-4 space-y-3">
-                            <h3 className="text-2xl sm:text-3xl md:text-4xl text-[#F3F1E2] leading-tight">
+                            <h3 className="text-xl sm:text-3xl md:text-4xl text-[#F3F1E2] leading-tight">
                               {currentCard.question}
                             </h3>
                             <div className="inline-block bg-[#071535]/90 border border-[#2B4C8A] px-3 py-1 font-mono text-xs text-[#5BA4F5]">

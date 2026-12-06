@@ -311,3 +311,50 @@ export function clearActiveSessionOnly(storage: StorageLike): void {
   // signing in with any different name or email will wipe it in resolveLearnerSignIn!
   storage.removeItem(ACTIVE_SESSION_KEY);
 }
+
+export const FRESH_RESET_EPOCH_KEY = 'astralis_fresh_reset_epoch_v2';
+
+/**
+ * Runs strictly ONCE per browser to purge all legacy pre-v2 learner vaults and history
+ * so every learner starts from a 100% clean, non-duplicate verified state.
+ */
+export function ensureFreshResetEpoch(storage: StorageLike & { length?: number; key?: (i: number) => string | null }): boolean {
+  try {
+    if (storage.getItem(FRESH_RESET_EPOCH_KEY) === 'done') {
+      return false;
+    }
+    const keysToRemove: string[] = [ACTIVE_SESSION_KEY, LAST_SIGNED_IN_KEY];
+    if (typeof storage.length === 'number' && typeof storage.key === 'function') {
+      for (let i = 0; i < storage.length; i += 1) {
+        const k = storage.key(i);
+        if (k && (k.startsWith(VAULT_PREFIX) || k.startsWith('kshitij_teach_'))) {
+          keysToRemove.push(k);
+        }
+      }
+    }
+    for (const k of keysToRemove) {
+      storage.removeItem(k);
+    }
+    storage.setItem(FRESH_RESET_EPOCH_KEY, 'done');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resets the currently signed-in learner's local vault to a fresh 0-XP state
+ * while preserving their identity and profile photo.
+ */
+export function resetLearnerProgressLocal(
+  identity: LearnerIdentity,
+  storage: StorageLike,
+  todayIso: string = new Date().toISOString().slice(0, 10)
+): LearnerProgressData {
+  const freshBase = createEmptyLearnerProgress(identity.displayName, identity.email, todayIso);
+  const fresh: LearnerProgressData = identity.photoURL
+    ? { ...freshBase, photoURL: identity.photoURL }
+    : freshBase;
+  saveLearnerProgressLocal(identity, fresh, storage);
+  return fresh;
+}

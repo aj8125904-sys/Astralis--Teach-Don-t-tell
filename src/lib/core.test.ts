@@ -8,6 +8,8 @@ import {
   resolveLearnerSignIn,
   saveLearnerProgressLocal,
   clearActiveSessionOnly,
+  ensureFreshResetEpoch,
+  resetLearnerProgressLocal,
   updateLearnerPhotoLocal,
   type StorageLike,
 } from './identity';
@@ -17,6 +19,7 @@ import {
   applySimulationCompletion,
   applyTutorMessage,
   applyVideoCompletion,
+  computeReconciledXpBreakdown,
   evaluateReelWatchGate,
   evaluateVideoWatchGate,
   REEL_MIN_SECONDS_PER_BEAT,
@@ -38,7 +41,12 @@ import {
   evaluateEarnedBadges,
   formatStudyDuration,
 } from './gamification';
-import { isValidEmailAddress, validateAuthCredentials } from './authPolicy';
+import {
+  generateStrongPasswordSuggestion,
+  isStrongPasswordFormat,
+  isValidEmailAddress,
+  validateAuthCredentials,
+} from './authPolicy';
 import { computeStudentAnalytics } from './analytics';
 import {
   detectPromptInjection,
@@ -745,7 +753,7 @@ test('sanitizeLearnerProgress cleans duplicate legacy video entries and prevents
   assert.equal(clean.earnedBadges.includes('concept-watcher'), false);
 });
 
-test('authPolicy enforces strict valid email format and accepts any >=4 char password', () => {
+test('authPolicy enforces strict valid email format and strong password format on registration', () => {
   assert.equal(isValidEmailAddress('yusuf@gmail.com'), true);
   assert.equal(isValidEmailAddress('student.name+cs@university.edu.in'), true);
   assert.equal(isValidEmailAddress('not-an-email'), false);
@@ -754,27 +762,49 @@ test('authPolicy enforces strict valid email format and accepts any >=4 char pas
   assert.equal(isValidEmailAddress('a..b@gmail.com'), false);
   assert.equal(isValidEmailAddress('user @gmail.com'), false);
 
-  const shortPwd = validateAuthCredentials({
+  // Weak passwords must be rejected on registration
+  assert.equal(isStrongPasswordFormat('123456'), false);
+  assert.equal(isStrongPasswordFormat('abcdef'), false);
+  assert.equal(isStrongPasswordFormat('abc123'), false);
+  assert.equal(isStrongPasswordFormat('Astra@'), false);
+  assert.equal(isStrongPasswordFormat('123@45'), false);
+  assert.equal(isStrongPasswordFormat('Aa@1'), false);
+  assert.equal(isStrongPasswordFormat('Astra @2026'), false);
+
+  // Strong combinations (letters + symbol + numbers, >= 6 chars) must pass
+  assert.equal(isStrongPasswordFormat('Astra@2026'), true);
+  assert.equal(isStrongPasswordFormat('my#pass1'), true);
+  assert.equal(isStrongPasswordFormat('Yusuf!99'), true);
+
+  // Generated suggestions must always satisfy strong format
+  const suggestedNamed = generateStrongPasswordSuggestion('Yusuf Ali');
+  const suggestedDefault = generateStrongPasswordSuggestion('');
+  assert.equal(isStrongPasswordFormat(suggestedNamed), true);
+  assert.equal(isStrongPasswordFormat(suggestedDefault), true);
+  assert.ok(suggestedNamed.startsWith('Yusuf@'));
+
+  const weakRegister = validateAuthCredentials({
     mode: 'register',
     displayName: 'Yusuf Ali',
     email: 'yusuf@gmail.com',
-    password: '123',
+    password: 'password123',
   });
-  assert.equal(shortPwd.valid, false);
-  assert.ok(shortPwd.passwordError);
+  assert.equal(weakRegister.valid, false);
+  assert.ok(weakRegister.passwordError?.includes('@'));
 
-  const anyValidPwd = validateAuthCredentials({
+  const strongRegister = validateAuthCredentials({
     mode: 'register',
     displayName: 'Yusuf Ali',
     email: 'yusuf@gmail.com',
-    password: 'my#pass1',
+    password: 'Yusuf@2026',
   });
-  assert.equal(anyValidPwd.valid, true);
+  assert.equal(strongRegister.valid, true);
 
+  // Login mode accepts any non-empty password so server verifies against stored hash
   const loginWithoutName = validateAuthCredentials({
     mode: 'login',
     email: 'yusuf@gmail.com',
-    password: '1234',
+    password: 'anyNonEmptyPassword',
   });
   assert.equal(loginWithoutName.valid, true);
 });
@@ -824,7 +854,10 @@ test('computeStudentAnalytics computes accurate XP pillar breakdown, syllabus pr
   };
 
   const summary = computeStudentAnalytics(progress);
-  assert.equal(summary.totalXp, 225);
+  // Exact verified XP = 2 sims (80) + 1 video (25) + 2 cards (30) + 1 passed quiz (120) + 1 tutor (25) = 280 XP
+  const sumOfPillars = summary.pillars.reduce((s, p) => s + p.earnedXp, 0);
+  assert.equal(summary.totalXp, 280);
+  assert.equal(summary.totalXp, sumOfPillars);
   assert.equal(summary.strongestTopic.key, 'binary-search');
   assert.equal(summary.focusTopic.key, 'trees-graphs');
   assert.equal(summary.quizPassedCount, 1);
@@ -839,6 +872,82 @@ test('computeStudentAnalytics computes accurate XP pillar breakdown, syllabus pr
   assert.equal(cardPillar?.completed, 2);
   assert.equal(cardPillar?.earnedXp, 30);
   assert.ok(summary.syllabusCompletionPct > 0 && summary.syllabusCompletionPct <= 100);
+});
+
+test('real-time XP reconciliation & fresh reset epoch block repeat data inflation and purge legacy vaults once', () => {
+  // 1. Inflated legacy progress with repeated video XP & repeated history reconciles down to exact unique sum
+  const inflated = {
+    ...createEmptyLearnerProgress('Yusuf Ali', 'yusuf@astralis.edu'),
+    xp: 999,
+    simulationsRun: 1,
+    completedLessons: ['video:MFhxShGxHWc', 'video:MFhxShGxHWc', 'sim:3,8,12|t:8', 'sim:3,8,12|t:8'],
+    flashcardsReviewed: ['fc-1', 'fc-1'],
+    history: [
+      {
+        id: 'e1',
+        type: 'simulation' as const,
+        topic: 'Binary Search',
+        title: 'Completed 3D Scenario (Target 8)',
+        detail: 'Run 1',
+        xpEarned: 40,
+        createdAt: '2026-12-06T09:00:00Z',
+      },
+      {
+        id: 'e2',
+        type: 'simulation' as const,
+        topic: 'Binary Search',
+        title: 'Completed 3D Scenario (Target 8)',
+        detail: 'Duplicate run',
+        xpEarned: 40,
+        createdAt: '2026-12-06T09:01:00Z',
+      },
+    ],
+  };
+
+  const reconciled = sanitizeLearnerProgress(inflated);
+  const breakdown = computeReconciledXpBreakdown(reconciled);
+  const analytics = computeStudentAnalytics(reconciled);
+
+  // Exact unique sum: 1 sim (40) + 1 video (25) + 1 card (15) = 80 XP (NOT 999!)
+  assert.equal(reconciled.xp, 80);
+  assert.equal(breakdown.totalVerifiedXp, 80);
+  assert.equal(analytics.totalXp, 80);
+  assert.equal(
+    analytics.pillars.reduce((s, p) => s + p.earnedXp, 0),
+    analytics.totalXp
+  );
+  assert.equal(reconciled.history.length, 1);
+
+  // 2. Fresh reset epoch wipes legacy vaults ONCE and preserves subsequent fresh accounts
+  const map = new Map<string, string>();
+  map.set('kshitij_teach_vault_v1::old::old@test.com', '{"xp":500}');
+  map.set('kshitij_teach_active_learner_v1', '{"displayName":"Old","email":"old@test.com"}');
+  const storage = {
+    get length() {
+      return map.size;
+    },
+    key: (i: number) => Array.from(map.keys())[i] ?? null,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+  };
+
+  assert.equal(ensureFreshResetEpoch(storage), true);
+  assert.equal(storage.getItem('kshitij_teach_vault_v1::old::old@test.com'), null);
+  assert.equal(storage.getItem('kshitij_teach_active_learner_v1'), null);
+
+  // Subsequent runs do NOT wipe fresh progress
+  const freshUser = { displayName: 'Yusuf Ali', email: 'yusuf@astralis.edu', authMode: 'profile' as const };
+  const signedIn = resolveLearnerSignIn(freshUser, storage, '2026-12-06');
+  saveLearnerProgressLocal(freshUser, { ...signedIn.progress, xp: 40 }, storage);
+  assert.equal(ensureFreshResetEpoch(storage), false);
+  const reset = resetLearnerProgressLocal(freshUser, storage, '2026-12-06');
+  assert.equal(reset.xp, 0);
+  assert.equal(reset.history.length, 0);
 });
 
 

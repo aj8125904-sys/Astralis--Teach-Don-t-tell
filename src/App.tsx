@@ -20,7 +20,9 @@ import {
   clearActiveSessionOnly,
   computeIdentityKey,
   createEmptyLearnerProgress,
+  ensureFreshResetEpoch,
   loadActiveSessionLocal,
+  resetLearnerProgressLocal,
   resolveLearnerSignIn,
   saveLearnerProgressLocal,
   updateLearnerPhotoLocal,
@@ -52,6 +54,7 @@ import {
   syncAddCloudHistoryEvent,
   syncAddCloudTutorMessage,
   syncLoadCloudLearnerData,
+  syncResetCloudLearnerData,
   syncSaveCloudProfile,
   testFirestoreConnection,
 } from './lib/firebase';
@@ -170,9 +173,10 @@ function AppShell() {
     []
   );
 
-  // Startup Firestore connectivity test + restore active session or ?autostart=1
+  // Startup Firestore connectivity test + one-time fresh reset epoch + restore active session or ?autostart=1
   useEffect(() => {
     void testFirestoreConnection();
+    ensureFreshResetEpoch(window.localStorage);
 
     const params = new URLSearchParams(window.location.search);
     const activeLocal = loadActiveSessionLocal(window.localStorage);
@@ -272,6 +276,19 @@ function AppShell() {
       );
 
       try {
+        const cloudResetKey = `astralis_cloud_fresh_v2::${user.uid}`;
+        if (window.localStorage.getItem(cloudResetKey) !== 'done') {
+          const freshCloud = await syncResetCloudLearnerData(user.uid, hydratedIdentity);
+          window.localStorage.setItem(cloudResetKey, 'done');
+          setProgress(freshCloud);
+          saveLearnerProgressLocal(hydratedIdentity, freshCloud, window.localStorage);
+          setCloudSynced(true);
+          setPrivacyNotice(
+            'Signed in with Google — previous test history cleared and fresh real-time cloud sync is now active.'
+          );
+          return;
+        }
+
         const cloudData = await syncLoadCloudLearnerData(user.uid, hydratedIdentity);
         if (cloudData) {
           const merged = mergeProgressSnapshots(cleanLocal, {
@@ -443,7 +460,8 @@ function AppShell() {
           return prev;
         }
 
-        persistProgress(identity, outcome.next, true);
+        const reconciledNext = sanitizeLearnerProgress(outcome.next);
+        persistProgress(identity, reconciledNext, true);
 
         if (
           identity.authMode === 'google' &&
@@ -457,11 +475,27 @@ function AppShell() {
             void syncAddCloudTutorMessage(identity.uid, newTutorMessage).catch(() => {});
           }
         }
-        return outcome.next;
+        return reconciledNext;
       });
     },
     [identity, persistProgress]
   );
+
+  const handleResetProgress = useCallback(async () => {
+    if (!identity) return;
+    const freshLocal = resetLearnerProgressLocal(identity, window.localStorage);
+    setProgress(freshLocal);
+    if (
+      identity.authMode === 'google' &&
+      identity.uid &&
+      auth.currentUser?.uid === identity.uid
+    ) {
+      await syncResetCloudLearnerData(identity.uid, identity);
+    }
+    setPrivacyNotice(
+      `Fresh start complete for ${identity.displayName} — all XP, badges, and activity history have been cleared.`
+    );
+  }, [identity]);
 
   // Password-verified Profile Submit Handler -> Plays 3D AI Companion Landing Showcase -> Opens Workspace
   const handleProfileSubmit = (
@@ -742,6 +776,7 @@ function AppShell() {
                 googleLoading={googleLoading}
                 onConnectGoogleSync={handleGoogleSignIn}
                 onUpdateProfilePhoto={handleUpdateProfilePhoto}
+                onResetProgress={handleResetProgress}
                 onSelectTab={(tab, nextLearnSub) => selectWorkspaceTab(tab, nextLearnSub)}
                 onReplayIntro={() => setShowLaunchSplash(true)}
               />
@@ -753,6 +788,7 @@ function AppShell() {
               <AnalyticsSection
                 identity={identity}
                 progress={progress}
+                cloudSynced={cloudSynced}
                 onSelectTab={(tab, nextLearnSub) => selectWorkspaceTab(tab, nextLearnSub)}
               />
             </div>
